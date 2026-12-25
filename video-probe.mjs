@@ -58,6 +58,9 @@ const ALL_PAGES = {
   'live HTML, video taken out': liveHtml.replace(LIVE_VIDEO, `<img class="w-4/5 self-center" src="${TREE_PICTURE}">`),
   'Valentine carriage (vp9)': videoPage('/img/events/valentines/carriage.webm'),
   'chess castling from a post (vp9)': videoPage('/img/posts/chess/Chess_Castling.webm'),
+  // Whether a clip can show its first frame safely when nothing ever starts it.
+  'unstarted clip, preload metadata': videoPage('/img/posts/chess/Chess_Castling.webm', {attributes: 'preload="metadata" muted playsinline'}),
+  'unstarted clip, preload auto': videoPage('/img/posts/chess/Chess_Castling.webm', {attributes: 'preload="auto" muted playsinline'}),
   'Halloween house (vp8)': videoPage('/img/events/halloween/HalloweenHouse.webm'),
   'jigsaw clip (mp4)': videoPage('https://storage.googleapis.com/foony/jigsawVideos/koi-pond.mp4'),
   'live Christmas page': `${BASE_URL}/christmas`,
