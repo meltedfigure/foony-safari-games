@@ -33,16 +33,19 @@ const WATCH_MS = 20_000;
 const TREE_VIDEO = '/img/events/christmas/tree.webm';
 const TREE_PICTURE = '/img/events/christmas/town/townTree.webp';
 
-/** The live Christmas page's HTML as Safari gets it, without its scripts, so only the browser's own work is left. */
-const liveHtml = (await (await fetch(`${BASE_URL}/christmas`)).text())
-  .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-  .replace(/<link\b[^>]*rel="modulepreload"[^>]*>/gi, '')
-  .replace(/(<link\b[^>]*rel="stylesheet"[^>]*?)\scrossorigin/gi, '$1')
-  .replace(/<head>/i, `<head><base href="${BASE_URL}/">`);
+const liveHtml = await loadLiveHtml('/christmas');
 const LIVE_VIDEO = /<video\b[^>]*>\s*<\/video>/i;
 if (!LIVE_VIDEO.test(liveHtml)) {
   console.log('[video-probe] the live Christmas page has no video in its HTML now');
 }
+
+/**
+ * The live games page, which showed a white scroll bar in Safari (2026-12-25). Its full stylesheet
+ * arrives after the first paint, and only that one has the scroll bar rules. SCROLL_BAR_RULES are the
+ * same rules, for a copy of the page that has them from the start.
+ */
+const gamesHtml = await loadLiveHtml('/games');
+const SCROLL_BAR_RULES = '::-webkit-scrollbar{height:6px;width:6px}::-webkit-scrollbar-track{background:rgba(27,10,56,0);border-radius:6px}::-webkit-scrollbar-thumb{background-color:rgb(var(--scrollbar-thumb));border-radius:6px}';
 
 /** Name of each page, and its HTML, or the address of a real page whose first video gets scrolled to. */
 const ALL_PAGES = {
@@ -61,6 +64,8 @@ const ALL_PAGES = {
   'live Valentine page': `${BASE_URL}/valentines`,
   'live chess guide': `${BASE_URL}/games/chess`,
   'live Foon-o guide': `${BASE_URL}/games/foono-online-card-game`,
+  'scroll bars, live games HTML': gamesHtml,
+  'scroll bars, rules in the inline CSS': gamesHtml.replace('<style>', () => `<style>${SCROLL_BAR_RULES}`),
   // Nothing of Foony's: whether this machine's browser draws a canvas at all. Safari on GitHub's macOS 15
   // showed Foony's canvas games with an empty table, and on macOS 26 not even the picture page above.
   'plain 2D canvas': canvasPage(`
@@ -130,6 +135,13 @@ async function watch(index, name, round) {
         if (window.canvasColour) {
           return 'middle of the canvas reads ' + window.canvasColour;
         }
+        // Foony's own bar is 6 px wide, Safari's own is wider.
+        const barWidths = [...document.querySelectorAll('.overflow-y-auto')]
+          .map((element) => element.offsetWidth - element.clientWidth)
+          .filter((width) => width > 0);
+        if (!video && barWidths.length > 0) {
+          return 'scroll bars ' + barWidths.join(', ') + ' px wide, full stylesheet ' + (document.querySelector('[data-foony-full-css]')?.media ?? 'missing');
+        }
         if (video) {
           video.scrollIntoView({block: 'center'});
         }
@@ -156,6 +168,15 @@ async function watch(index, name, round) {
     await session.restart();
     return `FROZE after ${frozenAfterS} s (${state})`;
   }
+}
+
+/** A live page's HTML as Safari gets it, without its scripts, so only the browser's own work is left. */
+async function loadLiveHtml(pagePath) {
+  return (await (await fetch(`${BASE_URL}${pagePath}`)).text())
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<link\b[^>]*rel="modulepreload"[^>]*>/gi, '')
+    .replace(/(<link\b[^>]*rel="stylesheet"[^>]*?)\scrossorigin/gi, '$1')
+    .replace(/<head>/i, `<head><base href="${BASE_URL}/">`);
 }
 
 /** A page with one canvas that `draw` paints red with green in the middle on every frame. It reads the middle's colour back. */
