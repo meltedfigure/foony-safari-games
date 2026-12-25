@@ -13,13 +13,14 @@
  * buttons spend or claim things. It never logs in.
  *
  * Env: WEBDRIVER_URL, SIMULATOR_UDID, CAPABILITIES, BASE_URL, OUT_DIR and TARGET as in sweep.mjs.
- *   PAGES  "all" (default) or paths, comma separated, e.g. "/,/shop".
+ *   PAGES  "all" (default) or paths, comma separated, e.g. "/,/shop". The workflow's "games" box fills it.
  *
  * Exits 1 when a page has any problem but page errors, or one of the two visitor steps fails.
  */
 import {appendFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {FULLSCREEN_AD_HASH, HOOK_SCRIPT, closePrivacyBox, sleep, startSession} from './driver.mjs';
+import {execFileSync} from 'node:child_process';
+import {FULLSCREEN_AD_HASH, HOOK_SCRIPT, closePrivacyBox, saveFrozenReport, sleep, startSession} from './driver.mjs';
 
 const BASE_URL = process.env.BASE_URL ?? 'https://foony.com';
 const OUT_DIR = path.resolve(process.env.OUT_DIR ?? 'safari-results');
@@ -93,10 +94,33 @@ async function record(name, check) {
     result = await check();
   } catch (error) {
     result = {problems: [`script failed: ${String(error.message).split('\n')[0].slice(0, 300)}`]};
+    if (/stuck/.test(error.message)) {
+      result.problems[0] = `the browser froze: ${String(error.message).split('\n')[0].slice(0, 200)}`;
+      results.push({name, target: TARGET, browser: session.browser, ...result, errors: []});
+      console.log(`[safari-pages] ${TARGET} ${name}: ${result.problems[0]}`);
+      saveFrozenReport(SHOTS_DIR, name.replace(/[^A-Za-z0-9-]+/g, '_'));
+      await restartFrozenBrowser();
+      return;
+    }
   }
   const errors = await session.run('return (window.__safariSweepErrors || []).splice(0)').catch(() => []);
   results.push({name, target: TARGET, browser: session.browser, ...result, errors});
   console.log(`[safari-pages] ${TARGET} ${name}: ${result.problems.join('; ') || 'ok'}${errors.length > 0 ? ` (${errors.length} page errors)` : ''}`);
+}
+
+/** Ends a frozen Safari, which never closes by itself, and starts a new one, so the other pages still get checked. */
+async function restartFrozenBrowser() {
+  if (process.platform === 'darwin') {
+    for (const name of ['Safari', 'com.apple.WebKit.WebContent']) {
+      try {
+        execFileSync('killall', ['-9', name]);
+      } catch (error) {
+        console.log(`[safari-pages] nothing to end for ${name}`);
+      }
+    }
+    await sleep(3_000);
+  }
+  await session.restart();
 }
 
 /** Loads one page, scrolls through it, and lists what looks broken. */

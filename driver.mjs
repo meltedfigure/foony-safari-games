@@ -413,6 +413,32 @@ function commandName(route) {
   return route.replace(/^\/session\/[^/]+/, '').replace(/\/element\/[^/]+/, '/element') || '/session';
 }
 
+/**
+ * Saves what the Mac is busy with to `outDir`/`name`-frozen.txt, for a page that froze: the busiest
+ * processes, then three seconds of what Safari's page processes were running (`sample`). A page stuck
+ * in its own code shows JavaScript frames, one that waits on graphics shows GPU calls, and an idle one
+ * shows only waiting.
+ */
+export function saveFrozenReport(outDir, name) {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+  const run = (command, args) => {
+    try {
+      return execFileSync(command, args, {encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024});
+    } catch (error) {
+      return `${command} failed: ${error.message}\n`;
+    }
+  };
+  const processes = run('ps', ['-Aro', 'pid,%cpu,rss,etime,comm']).split('\n');
+  let report = processes.slice(0, 16).join('\n') + '\n';
+  const pages = processes.filter((line) => /com\.apple\.WebKit\.(WebContent|GPU)|MacOS\/Safari$/.test(line)).slice(0, 5);
+  for (const line of pages) {
+    report += `\n===== ${line.trim()}\n` + run('sudo', ['sample', line.trim().split(/\s+/)[0], '3', '-mayDie']).slice(0, 60_000);
+  }
+  writeFileSync(path.join(outDir, `${name}-frozen.txt`), report);
+}
+
 /** Waits `ms` milliseconds. */
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
