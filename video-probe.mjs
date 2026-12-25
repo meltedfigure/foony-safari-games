@@ -44,7 +44,7 @@ if (!LIVE_VIDEO.test(liveHtml)) {
   console.log('[video-probe] the live Christmas page has no video in its HTML now');
 }
 
-/** Name and HTML of each page. */
+/** Name of each page, and its HTML, or the address of a real page whose first video gets scrolled to. */
 const ALL_PAGES = {
   'tree video alone': videoPage(TREE_VIDEO),
   'tree video alone, no loop': videoPage(TREE_VIDEO, {attributes: 'autoplay muted playsinline'}),
@@ -57,6 +57,10 @@ const ALL_PAGES = {
   'chess castling from a post (vp9)': videoPage('/img/posts/chess/Chess_Castling.webm'),
   'Halloween house (vp8)': videoPage('/img/events/halloween/HalloweenHouse.webm'),
   'jigsaw clip (mp4)': videoPage('https://storage.googleapis.com/foony/jigsawVideos/koi-pond.mp4'),
+  'live Christmas page': `${BASE_URL}/christmas`,
+  'live Valentine page': `${BASE_URL}/valentines`,
+  'live chess guide': `${BASE_URL}/games/chess`,
+  'live Foon-o guide': `${BASE_URL}/games/foono-online-card-game`,
   // Nothing of Foony's: whether this machine's browser draws a canvas at all. Safari on GitHub's macOS 15
   // showed Foony's canvas games with an empty table, and on macOS 26 not even the picture page above.
   'plain 2D canvas': canvasPage(`
@@ -119,12 +123,15 @@ async function watch(index, name, round) {
   let state = 'no answer yet';
   let answeredAt = startedAt;
   try {
-    await session.go(`http://localhost:${PORT}/${index}`);
+    await session.go(PAGES[name].startsWith('https:') ? PAGES[name] : `http://localhost:${PORT}/${index}`);
     while (performance.now() - startedAt < WATCH_MS) {
       state = await session.run(`
         const video = document.querySelector('video');
         if (window.canvasColour) {
           return 'middle of the canvas reads ' + window.canvasColour;
+        }
+        if (video) {
+          video.scrollIntoView({block: 'center'});
         }
         return video ? 'video at ' + video.currentTime.toFixed(1) + ' s, ready ' + video.readyState + (video.paused ? ', paused' : ', playing') : 'no video on the page';
       `);
