@@ -49,7 +49,7 @@ const PAGE_SCRIPT = `
     letters: text.trim().length,
     heading: ((document.querySelector('h1') || {}).innerText || '').slice(0, 80),
     crashScreen: text.includes('Click the error to copy it'),
-    loadingText: (text.match(/^Loading[^\n]{0,40}$/m) || [null])[0],
+    loadingText: (text.match(/^Loading.{0,40}$/m) || [null])[0],
     overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     brokenPictures: [...document.images].filter((image) => image.currentSrc && image.complete && image.naturalWidth === 0
       && new URL(image.currentSrc, location.href).hostname.endsWith('foony.com')).map((image) => image.currentSrc).slice(0, 10),
