@@ -11,6 +11,7 @@
  * watched for WATCH_MS. A page that stops answering is a freeze.
  *
  * Env: WEBDRIVER_URL, SIMULATOR_UDID, CAPABILITIES, BASE_URL, OUT_DIR and TARGET as in sweep.mjs.
+ *   PAGES  "all" (default) or parts of the page names below, comma separated, e.g. "canvas,tree picture"
  *   ROUNDS  how many times each page is tried (default 3)
  *   COMMAND_TIMEOUT_MS  how long a page may stay silent before it counts as frozen
  *
@@ -44,7 +45,7 @@ if (!LIVE_VIDEO.test(liveHtml)) {
 }
 
 /** Name and HTML of each page. */
-const PAGES = {
+const ALL_PAGES = {
   'tree video alone': videoPage(TREE_VIDEO),
   'tree video alone, no loop': videoPage(TREE_VIDEO, {attributes: 'autoplay muted playsinline'}),
   'tree video, swapped for a picture at once': videoPage(TREE_VIDEO, {swapAfterMs: 0}),
@@ -56,7 +57,28 @@ const PAGES = {
   'chess castling from a post (vp9)': videoPage('/img/posts/chess/Chess_Castling.webm'),
   'Halloween house (vp8)': videoPage('/img/events/halloween/HalloweenHouse.webm'),
   'jigsaw clip (mp4)': videoPage('https://storage.googleapis.com/foony/jigsawVideos/koi-pond.mp4'),
+  // Nothing of Foony's: whether this machine's browser draws a canvas at all. Safari on GitHub's macOS 15
+  // showed Foony's canvas games with an empty table, and on macOS 26 not even the picture page above.
+  'plain 2D canvas': canvasPage(`
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'red';
+    context.fillRect(0, 0, 400, 400);
+    context.fillStyle = 'lime';
+    context.beginPath();
+    context.arc(200, 200, 100, 0, 7);
+    context.fill();`),
+  'plain WebGL canvas': canvasPage(`
+    const gl = canvas.getContext('webgl2');
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, 0, 400, 400);
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.scissor(100, 100, 200, 200);
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);`),
 };
+const nameParts = (process.env.PAGES ?? 'all') === 'all' ? [''] : process.env.PAGES.split(',').map((part) => part.trim());
+const PAGES = Object.fromEntries(Object.entries(ALL_PAGES).filter(([name]) => nameParts.some((part) => name.includes(part))));
 
 mkdirSync(SHOTS_DIR, {recursive: true});
 const server = createServer((request, response) => {
@@ -101,6 +123,9 @@ async function watch(index, name, round) {
     while (performance.now() - startedAt < WATCH_MS) {
       state = await session.run(`
         const video = document.querySelector('video');
+        if (window.canvasColour) {
+          return 'middle of the canvas reads ' + window.canvasColour;
+        }
         return video ? 'video at ' + video.currentTime.toFixed(1) + ' s, ready ' + video.readyState + (video.paused ? ', paused' : ', playing') : 'no video on the page';
       `);
       answeredAt = performance.now();
@@ -124,6 +149,20 @@ async function watch(index, name, round) {
     await session.restart();
     return `FROZE after ${frozenAfterS} s (${state})`;
   }
+}
+
+/** A page with one canvas that `draw` paints red with green in the middle on every frame. It reads the middle's colour back. */
+function canvasPage(draw) {
+  return `<!doctype html><title>canvas</title><canvas width="400" height="400"></canvas><script>
+    const canvas = document.querySelector('canvas');
+    const copy = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+    requestAnimationFrame(function drawFrame() {
+      ${draw}
+      copy.drawImage(canvas, 200, 200, 1, 1, 0, 0, 1, 1);
+      window.canvasColour = [...copy.getImageData(0, 0, 1, 1).data].join(',');
+      requestAnimationFrame(drawFrame);
+    });
+  </script>`;
 }
 
 /** A page with one video, drawn at the size the Christmas page uses. With `swapAfterMs`, a script replaces it with the picture. */
