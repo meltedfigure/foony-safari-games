@@ -1,9 +1,10 @@
 name: Safari games check
 
-# Plays every live game on foony.com in real Safari, on GitHub's Mac machines: Mac Safari and
-# iOS Simulator Safari (iPhone and iPad). Each game is started against bots in a private room
-# (?instantJoin=true), tapped around, screenshotted and checked for crashes, the crash screen,
-# sideways scroll and page errors. The script is sweep.mjs.
+# Plays every live game on foony.com in real browsers, on GitHub's Mac machines: Mac Safari, Mac
+# Chrome, Mac Firefox, and iOS Simulator Safari (iPhone and iPad). Each game is started against bots
+# in a private room (?instantJoin=true), tapped around, screenshotted and checked for crashes, the crash screen,
+# sideways scroll and page errors. The script is sweep.mjs. With "probe" set to "pages" it checks
+# the pages outside the games instead (pages.mjs).
 #
 # Manual start only: Actions > Safari games check > Run workflow. This repo is public, so GitHub's
 # Mac machines cost nothing here. Keep it public, or every Mac minute bills the owner's account.
@@ -21,13 +22,15 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: '"mac" for Mac Safari, or iOS Simulator devices, comma separated. "iPhone 16" uses the newest iOS, "iPhone 16 @ 18" the newest iOS 18. A name that is not exact picks the first device that starts with it. "iPhone 8 @ 15.5" downloads iOS 15.5 (exact device name and version). Add " on macos-26" to a target to use that machine image.'
+        description: '"mac" for Mac Safari, "mac chrome", "mac firefox", or iOS Simulator devices, comma separated. "iPhone 16" uses the newest iOS, "iPhone 16 @ 18" the newest iOS 18. A name that is not exact picks the first device that starts with it. "iPhone 8 @ 15.5" downloads iOS 15.5 (exact device name and version). Add " on macos-26" to a target to use that machine image.'
         default: 'mac,iPhone SE,iPhone 16,iPhone 16 @ 18,iPhone 16 Pro Max,iPad mini'
       games:
         description: '"all" for every game linked from foony.com/games, or slugs, comma separated (e.g. chess,ludo)'
         default: 'all'
       probe:
-        description: '"games" plays the games (sweep.mjs). "images" only checks which pictures in probe-images/ Safari can load (image-probe.mjs).'
+        description: '"games" plays the games (sweep.mjs). "pages" checks the pages outside the games (pages.mjs). "images" only checks which pictures in probe-images/ Safari can load (image-probe.mjs).'
+        type: choice
+        options: [games, pages, images]
         default: 'games'
 
 permissions:
@@ -51,7 +54,7 @@ jobs:
 
   sweep:
     needs: plan
-    name: Safari on ${{ matrix.target }}
+    name: ${{ inputs.probe }} on ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     # A full run of all games takes 30 to 60 minutes, plus up to 15 minutes to boot a simulator. The
     # limit stops a stuck Safari from holding a Mac machine for GitHub's default of 6 hours.
@@ -68,7 +71,7 @@ jobs:
           node-version: 22
 
       - name: Boot the iOS Simulator
-        if: matrix.target != 'mac'
+        if: ${{ !startsWith(matrix.target, 'mac') }}
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -136,31 +139,46 @@ jobs:
           sleep 20
           echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
 
-      - name: Start safaridriver
+      - name: Start the browser's driver
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           # The log goes with the results, so a failed run uploads it.
           mkdir -p "$RUNNER_TEMP/safari-results"
-          # Already on in GitHub's image. Turning it on again costs nothing and keeps working if
-          # the image changes.
-          sudo safaridriver --enable
-          nohup safaridriver -p 4444 > "$RUNNER_TEMP/safari-results/safaridriver.log" 2>&1 &
+          log="$RUNNER_TEMP/safari-results/driver.log"
+          case "$TARGET" in
+            "mac chrome")
+              nohup "$CHROMEWEBDRIVER/chromedriver" --port=4444 > "$log" 2>&1 &
+              echo 'CAPABILITIES={"browserName":"chrome"}' >> "$GITHUB_ENV"
+              ;;
+            "mac firefox")
+              nohup "$GECKOWEBDRIVER/geckodriver" --port 4444 > "$log" 2>&1 &
+              echo 'CAPABILITIES={"browserName":"firefox"}' >> "$GITHUB_ENV"
+              ;;
+            *)
+              # Already on in GitHub's image. Turning it on again costs nothing and keeps working if
+              # the image changes.
+              sudo safaridriver --enable
+              nohup safaridriver -p 4444 > "$log" 2>&1 &
+              ;;
+          esac
           for attempt in $(seq 1 30); do
             if curl -sf http://localhost:4444/status > /dev/null; then
               exit 0
             fi
             sleep 1
           done
-          echo "::error::safaridriver did not answer on port 4444 within 30 s."
-          cat "$RUNNER_TEMP/safari-results/safaridriver.log"
+          echo "::error::The driver for $TARGET did not answer on port 4444 within 30 s."
+          cat "$log"
           exit 1
 
-      - name: Play the games
+      - name: Run the check
         env:
           WEBDRIVER_URL: http://localhost:4444
           TARGET: ${{ matrix.target }}
           GAMES: ${{ inputs.games }}
           OUT_DIR: ${{ runner.temp }}/safari-results
-        run: node ${{ inputs.probe == 'images' && 'image-probe.mjs' || 'sweep.mjs' }}
+        run: node ${{ inputs.probe == 'images' && 'image-probe.mjs' || inputs.probe == 'pages' && 'pages.mjs' || 'sweep.mjs' }}
 
       - name: Save what the iOS Simulator shows
         if: failure() && env.SIMULATOR_UDID != ''
@@ -170,7 +188,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: safari ${{ matrix.target }}
+          name: ${{ inputs.probe }} ${{ matrix.target }}
           path: ${{ runner.temp }}/safari-results
           retention-days: 14
           if-no-files-found: warn

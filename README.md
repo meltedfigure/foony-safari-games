@@ -1,7 +1,8 @@
 # Foony Safari games check
 
-Plays every game on [foony.com](https://foony.com) in real Safari, on GitHub's Mac machines. It checks
-Mac Safari and Safari in Apple's iPhone and iPad simulators.
+Plays every game on [foony.com](https://foony.com) in real browsers, on GitHub's Mac machines. It checks
+Mac Safari, Mac Chrome, Mac Firefox, and Safari in Apple's iPhone and iPad simulators. A second check
+opens the pages outside the games.
 
 For each game it opens the game page with `?instantJoin=true`, which makes the page create a private
 room and enter it. It starts a game against bots from that room's lobby, taps around the board like a
@@ -20,7 +21,7 @@ a slow phone loses its seat.
 
 1. Open the **Actions** tab, pick **Safari games check**, and press **Run workflow**.
 2. Fill in the two boxes, or keep the defaults:
-   - **targets**: `mac` for Mac Safari, or simulator names such as `iPhone SE`, `iPhone 16`,
+   - **targets**: `mac` for Mac Safari, `mac chrome`, `mac firefox`, or simulator names such as `iPhone SE`, `iPhone 16`,
      `iPad mini`. A name uses the newest iOS on the machine. Add a version to pick an older one, such
      as `iPhone 16 @ 18`. Each target runs on its own Mac machine at the same time.
    - **Old iOS**: the machines have iOS 18.5 and newer. A target with an exact older version and an
@@ -30,7 +31,9 @@ a slow phone loses its seat.
    - **Newer machine**: add ` on macos-26` to a target to use GitHub's macOS 26 image, which has
      newer iOS versions, such as `iPhone 17 @ 26.5 on macos-26`.
    - **games**: `all` for every game linked from foony.com/games, or slugs such as `chess,ludo`.
-   - **probe**: `games` plays the games. `images` only checks which pictures Safari can load: every
+   - **probe**: `games` plays the games. `pages` opens the pages outside the games (home, shop, news,
+     profile and so on), scrolls through each one, opens the login box, and follows a link to a game
+     and back. It never logs in. `images` only checks which pictures Safari can load: every
      picture in `probe-images/urls.txt` from foony.com, and the made-up pictures in
      `probe-images/palette/` (1 to 200 colours, lossless and lossy WebP).
 3. All games take 30 to 60 minutes per target.
