@@ -32,6 +32,8 @@ const PORT = 8123;
 const WATCH_MS = 20_000;
 const TREE_VIDEO = '/img/events/christmas/tree.webm';
 const TREE_PICTURE = '/img/events/christmas/town/townTree.webp';
+/** One of Jigsaw's clips, played from this script's own server. */
+const MP4_URL = 'https://storage.googleapis.com/foony/jigsawVideos/koi-pond.mp4';
 
 const liveHtml = await loadLiveHtml('/christmas');
 const LIVE_VIDEO = /<video\b[^>]*>\s*<\/video>/i;
@@ -63,6 +65,16 @@ const ALL_PAGES = {
   'unstarted clip, preload auto': videoPage('/img/posts/chess/Chess_Castling.webm', {attributes: 'preload="auto" muted playsinline'}),
   'Halloween house (vp8)': videoPage('/img/events/halloween/HalloweenHouse.webm'),
   'jigsaw clip (mp4)': videoPage('https://storage.googleapis.com/foony/jigsawVideos/koi-pond.mp4'),
+  // foony.com sends a whole file and never a part of it. Does Safari play an MP4 from such a server?
+  'mp4, whole file only': videoPage(`http://localhost:${PORT}/whole.mp4`),
+  'mp4, sent in parts': videoPage(`http://localhost:${PORT}/parts.mp4`),
+  'mp4, loaded by a script': `<!DOCTYPE html><title>probe</title><video muted loop playsinline width="600"></video><script>
+    fetch('/whole.mp4').then((response) => response.blob()).then((blob) => {
+      const video = document.querySelector('video');
+      video.src = URL.createObjectURL(blob);
+      video.play();
+    });
+  </script>`,
   'live Christmas page': `${BASE_URL}/christmas`,
   'live Valentine page': `${BASE_URL}/valentines`,
   'live chess guide': `${BASE_URL}/games/chess`,
@@ -93,7 +105,12 @@ const nameParts = (process.env.PAGES ?? 'all') === 'all' ? [''] : process.env.PA
 const PAGES = Object.fromEntries(Object.entries(ALL_PAGES).filter(([name]) => nameParts.some((part) => name.includes(part))));
 
 mkdirSync(SHOTS_DIR, {recursive: true});
+const mp4 = Object.keys(PAGES).some((name) => name.startsWith('mp4')) ? Buffer.from(await (await fetch(MP4_URL)).arrayBuffer()) : null;
 const server = createServer((request, response) => {
+  if (request.url.endsWith('.mp4')) {
+    sendMp4(request, response);
+    return;
+  }
   const html = Object.values(PAGES)[Number(request.url.slice(1))];
   response.writeHead(html ? 200 : 404, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
   response.end(html ?? '');
@@ -124,6 +141,21 @@ if (process.env.GITHUB_STEP_SUMMARY) {
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
 }
 process.exit(0);
+
+/** Sends the MP4: /parts.mp4 answers a Range request with that part, /whole.mp4 always sends everything, as foony.com does. */
+function sendMp4(request, response) {
+  const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
+  console.log(`[video-probe] ${request.method} ${request.url}, range ${request.headers.range ?? 'none'}`);
+  if (request.url === '/parts.mp4' && range) {
+    const start = Number(range[1]);
+    const end = Math.min(range[2] ? Number(range[2]) : mp4.length - 1, mp4.length - 1);
+    response.writeHead(206, {'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${mp4.length}`, 'Content-Length': end - start + 1});
+    response.end(mp4.subarray(start, end + 1));
+    return;
+  }
+  response.writeHead(200, {'Content-Type': 'video/mp4', 'Content-Length': mp4.length});
+  response.end(mp4);
+}
 
 /** Opens one page and asks it once a second how its video is doing. Returns "ok (…)" or "FROZE after N s". */
 async function watch(index, name, round) {
