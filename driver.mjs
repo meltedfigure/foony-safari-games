@@ -319,6 +319,13 @@ export async function startSession({target, shotsDir}) {
       await pressPoint(x, y);
       await stopIfTabOpened();
     },
+    /** Plays W3C WebDriver input, e.g. a mouse drag or held keys, then lets go of everything. Not for the iOS Simulator. */
+    async perform(actions) {
+      await stopIfTabOpened();
+      await callSession('POST', '/actions', {actions});
+      await callSession('DELETE', '/actions');
+      await stopIfTabOpened();
+    },
     async restart() {
       await api.stop();
       await open();

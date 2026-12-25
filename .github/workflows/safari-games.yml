@@ -28,9 +28,9 @@ on:
         description: '"all" for every game linked from foony.com/games, or slugs, comma separated (e.g. chess,ludo). With the pages probe: paths, e.g. /christmas,/shop'
         default: 'all'
       probe:
-        description: '"games" plays the games (sweep.mjs). "pages" checks the pages outside the games (pages.mjs). "images" only checks which pictures in probe-images/ Safari can load (image-probe.mjs). "videos" finds out which videos freeze the browser (video-probe.mjs).'
+        description: '"games" plays the games (sweep.mjs). "pages" checks the pages outside the games (pages.mjs). "images" only checks which pictures in probe-images/ Safari can load (image-probe.mjs). "videos" finds out which videos freeze the browser (video-probe.mjs). "supporter" plays the games only Supporters can start (supporter-games.mjs), Mac browsers only.'
         type: choice
-        options: [games, pages, images, videos]
+        options: [games, pages, images, videos, supporter]
         default: 'games'
 
 permissions:
@@ -198,7 +198,7 @@ jobs:
           PAGES: ${{ inputs.games }}
           COMMAND_TIMEOUT_MS: ${{ inputs.probe == 'videos' && '45000' || '180000' }}
           OUT_DIR: ${{ runner.temp }}/safari-results
-        run: node ${{ inputs.probe == 'images' && 'image-probe.mjs' || inputs.probe == 'videos' && 'video-probe.mjs' || inputs.probe == 'pages' && 'pages.mjs' || 'sweep.mjs' }}
+        run: node ${{ inputs.probe == 'images' && 'image-probe.mjs' || inputs.probe == 'videos' && 'video-probe.mjs' || inputs.probe == 'pages' && 'pages.mjs' || inputs.probe == 'supporter' && 'supporter-games.mjs' || 'sweep.mjs' }}
 
       - name: Save what the iOS Simulator shows
         if: failure() && env.SIMULATOR_UDID != ''
