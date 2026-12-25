@@ -33,6 +33,9 @@ const DRIVER_TIMEOUTS = {pageLoad: 60_000, script: 30_000, implicit: 0};
  */
 export const FULLSCREEN_AD_HASH = '#goog_fullscreen_ad';
 
+/** The exit code when a press opened a new tab, see stopIfTabOpened. */
+const TAB_OPENED_EXIT_CODE = 3;
+
 /** Collects errors on the page from now on. A full page load drops it, so it goes in after every load. */
 export const HOOK_SCRIPT = `
   if (!window.__safariSweepErrors) {
@@ -262,7 +265,8 @@ export async function startSession({target, shotsDir}) {
     get browser() {
       return browser;
     },
-    async go(url) {
+    async go(address) {
+      const url = withoutAds(address);
       try {
         await callSession('POST', '/url', {url});
       } catch (error) {
@@ -299,53 +303,16 @@ export async function startSession({target, shotsDir}) {
       }
     },
     async click(element) {
-      if (isSimulator) {
-        // A WebDriver click in the simulator delivers a press without its release (see the top of
-        // this file), so the button never fires.
-        await api.run('arguments[0].click(); return true;', element);
-        return;
-      }
-      try {
-        await callSession('POST', `/element/${element[ELEMENT_KEY]}/click`, {});
-      } catch (error) {
-        if (!/intercepted|not interactable/i.test(error.message)) {
-          throw error;
-        }
-        // Something sits over the button (a toast or a dialog edge): press it from JS instead.
-        await api.run('arguments[0].click(); return true;', element);
-      }
+      // Before the press too: a tab from the press before can open late.
+      await stopIfTabOpened();
+      await pressElement(element);
+      await stopIfTabOpened();
     },
     async tap(x, y) {
-      if (isSimulator) {
-        await api.run(SYNTHETIC_TAP_SCRIPT, x, y);
-        return;
-      }
-      if (canUsePointerActions) {
-        try {
-          await callSession('POST', '/actions', {actions: [{
-            type: 'pointer',
-            id: 'finger',
-            parameters: {pointerType: 'mouse'},
-            actions: [
-              {type: 'pointerMove', duration: 0, origin: 'viewport', x, y},
-              {type: 'pointerDown', button: 0},
-              {type: 'pause', duration: 60},
-              {type: 'pointerUp', button: 0},
-            ],
-          }]});
-          return;
-        } catch (error) {
-          if (/invalid session id|no such window/i.test(error.message)) {
-            throw error;
-          }
-          canUsePointerActions = false;
-          console.warn(`[safari-games] pointer actions refused, tapping with element clicks from now on: ${error.message.slice(0, 200)}`);
-        }
-      }
-      const element = await api.run('return document.elementFromPoint(arguments[0], arguments[1]);', x, y);
-      if (element) {
-        await api.click(element);
-      }
+      // Before the press too: a tab from the press before can open late.
+      await stopIfTabOpened();
+      await pressPoint(x, y);
+      await stopIfTabOpened();
     },
     async restart() {
       await api.stop();
@@ -356,6 +323,75 @@ export async function startSession({target, shotsDir}) {
       await callSession('DELETE', '', undefined).catch((error) => console.warn(`[safari-games] could not close the session: ${error.message}`));
     },
   };
+
+  async function pressElement(element) {
+    if (isSimulator) {
+      // A WebDriver click in the simulator delivers a press without its release (see the top of
+      // this file), so the button never fires.
+      await api.run('arguments[0].click(); return true;', element);
+      return;
+    }
+    try {
+      await callSession('POST', `/element/${element[ELEMENT_KEY]}/click`, {});
+    } catch (error) {
+      if (!/intercepted|not interactable/i.test(error.message)) {
+        throw error;
+      }
+      // Something sits over the button (a toast or a dialog edge): press it from JS instead.
+      await api.run('arguments[0].click(); return true;', element);
+    }
+  }
+
+  async function pressPoint(x, y) {
+    if (isSimulator) {
+      await api.run(SYNTHETIC_TAP_SCRIPT, x, y);
+      return;
+    }
+    if (canUsePointerActions) {
+      try {
+        await callSession('POST', '/actions', {actions: [{
+          type: 'pointer',
+          id: 'finger',
+          parameters: {pointerType: 'mouse'},
+          actions: [
+            {type: 'pointerMove', duration: 0, origin: 'viewport', x, y},
+            {type: 'pointerDown', button: 0},
+            {type: 'pause', duration: 60},
+            {type: 'pointerUp', button: 0},
+          ],
+        }]});
+        return;
+      } catch (error) {
+        if (/invalid session id|no such window/i.test(error.message)) {
+          throw error;
+        }
+        canUsePointerActions = false;
+        console.warn(`[safari-games] pointer actions refused, tapping with element clicks from now on: ${error.message.slice(0, 200)}`);
+      }
+    }
+    const element = await api.run('return document.elementFromPoint(arguments[0], arguments[1]);', x, y);
+    if (element) {
+      await api.click(element);
+    }
+  }
+
+  /**
+   * Ends the whole check when a press opened a new tab. The games never open one, so it is an ad, and
+   * every further press could be another invalid click on Foony's ad account. On 2026-12-25 taps
+   * opened dozens of advertisers' pages: a video ad covered the game, and the check before each
+   * tap did not know it was an ad.
+   */
+  async function stopIfTabOpened() {
+    const tabs = await callSession('GET', '/window/handles');
+    if (tabs.length === 1) {
+      return;
+    }
+    console.error(`[safari-games] ${target}: STOPPED THE WHOLE CHECK. A press opened a new tab (${tabs.length} are open), so it probably hit an ad.`);
+    await api.saveShot('opened-a-tab').catch((error) => console.warn(`[safari-games] ${target}: no picture of the new tab: ${error.message}`));
+    await api.stop();
+    process.exit(TAB_OPENED_EXIT_CODE);
+  }
+
   return api;
 }
 
@@ -379,6 +415,15 @@ export function closePrivacyBox(session) {
     }
     return false;
   `);
+}
+
+/** The same foony.com address with the site's own switch that turns every ad off. Other addresses stay as they are. */
+function withoutAds(address) {
+  const url = new URL(address);
+  if (url.hostname === 'foony.com' || url.hostname.endsWith('.foony.com')) {
+    url.searchParams.set('noads', 'true');
+  }
+  return url.href;
 }
 
 /** Sends one WebDriver command and returns its value. Rejects with the driver's error and message. */

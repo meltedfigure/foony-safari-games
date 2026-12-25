@@ -26,8 +26,9 @@
  * coming from a script (isTrusted false), which Foony's handlers accept. Mac Safari uses real
  * WebDriver input.
  *
- * Ads: real Safari loads real ads, and a test tap on an ad is an invalid click on Foony's ad
- * account. Every tap first checks what is under the point and skips frames, ad slots and links
+ * Ads: a test tap on an ad is an invalid click on Foony's ad account. So every page opens with the
+ * site's own ?noads=true, the workflow blocks the ad servers on the machine, and the check ends at once
+ * when a press opens a new tab (driver.mjs). Every tap also first checks what is under the point and skips frames, ad slots and links
  * that leave the site. Buttons are only ever pressed by their exact text.
  *
  * Real players: the script never presses the game menu's Play Bots, Quick Play or Play Online.
@@ -55,7 +56,7 @@
  */
 import {appendFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {FULLSCREEN_AD_HASH, HOOK_SCRIPT, closePrivacyBox, sleep, startSession} from './driver.mjs';
+import {FULLSCREEN_AD_HASH, HOOK_SCRIPT, closePrivacyBox, endFrozenSafari, saveFrozenReport, sleep, startSession} from './driver.mjs';
 
 const BASE_URL = process.env.BASE_URL ?? 'https://foony.com';
 const OUT_DIR = path.resolve(process.env.OUT_DIR ?? 'safari-results');
@@ -236,6 +237,8 @@ try {
     appendFileSync(RESULTS_FILE, JSON.stringify(result) + '\n');
     console.log(`[safari-games] ${TARGET} ${slug}: ${describeProblems(result).join('; ') || 'ok'}`);
     if (result.sessionLost) {
+      saveFrozenReport(SHOTS_DIR, slug);
+      await endFrozenSafari();
       try {
         await session.restart();
       } catch (error) {

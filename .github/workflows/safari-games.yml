@@ -70,6 +70,15 @@ jobs:
         with:
           node-version: 22
 
+      # A second lock behind ?noads=true (driver.mjs): test taps once opened dozens of advertisers' pages.
+      - name: Block the ad servers
+        run: |
+          for host in hb.vntsm.com pagead2.googlesyndication.com securepubads.g.doubleclick.net googleads.g.doubleclick.net imasdk.googleapis.com; do
+            echo "0.0.0.0 $host" | sudo tee -a /etc/hosts
+          done
+          sudo dscacheutil -flushcache
+          sudo killall -HUP mDNSResponder
+
       - name: Boot the iOS Simulator
         if: ${{ !startsWith(matrix.target, 'mac') }}
         env:

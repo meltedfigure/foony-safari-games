@@ -49,8 +49,9 @@ This repo is public, so the Mac machines are free. If it ever goes private, ever
 
 ## Safety
 
-Safari loads real ads on foony.com, and a test tap on an ad counts as an invalid ad click. Before each
-tap, the script checks what is under that point and skips frames, ad slots and links that leave the
+A test tap on an ad counts as an invalid ad click. So every page opens with `?noads=true`, the site's own
+switch that turns all ads off. The workflow also blocks the ad servers on the test machine, and the whole
+check stops at once if a press opens a new tab. Before each tap, the script still checks what is under that point and skips frames, ad slots and links that leave the
 site. Buttons are only pressed by their exact text.
 
 The script never presses the game menu's Play Bots, Quick Play or Play Online. For some players Play
