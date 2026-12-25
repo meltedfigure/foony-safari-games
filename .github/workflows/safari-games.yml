@@ -28,9 +28,9 @@ on:
         description: '"all" for every game linked from foony.com/games, or slugs, comma separated (e.g. chess,ludo). With the pages probe: paths, e.g. /christmas,/shop'
         default: 'all'
       probe:
-        description: '"games" plays the games (sweep.mjs). "pages" checks the pages outside the games (pages.mjs). "images" only checks which pictures in probe-images/ Safari can load (image-probe.mjs).'
+        description: '"games" plays the games (sweep.mjs). "pages" checks the pages outside the games (pages.mjs). "images" only checks which pictures in probe-images/ Safari can load (image-probe.mjs). "videos" finds out which videos freeze the browser (video-probe.mjs).'
         type: choice
-        options: [games, pages, images]
+        options: [games, pages, images, videos]
         default: 'games'
 
 permissions:
@@ -174,7 +174,8 @@ jobs:
 
       - name: Keep the Mac's screen on
         run: |
-          # Safari refused every screenshot after 15 minutes, once the screen was off.
+          # Safari refused every screenshot after 15 to 26 minutes. A screen that turned off is one
+          # possible cause, not a proven one.
           nohup caffeinate -dimsu > /dev/null 2>&1 &
           sudo pmset -a displaysleep 0 sleep 0 || true
           sudo defaults write /Library/Preferences/com.apple.screensaver loginWindowIdleTime 0 || true
@@ -186,8 +187,9 @@ jobs:
           TARGET: ${{ matrix.target }}
           GAMES: ${{ inputs.games }}
           PAGES: ${{ inputs.games }}
+          COMMAND_TIMEOUT_MS: ${{ inputs.probe == 'videos' && '45000' || '180000' }}
           OUT_DIR: ${{ runner.temp }}/safari-results
-        run: node ${{ inputs.probe == 'images' && 'image-probe.mjs' || inputs.probe == 'pages' && 'pages.mjs' || 'sweep.mjs' }}
+        run: node ${{ inputs.probe == 'images' && 'image-probe.mjs' || inputs.probe == 'videos' && 'video-probe.mjs' || inputs.probe == 'pages' && 'pages.mjs' || 'sweep.mjs' }}
 
       - name: Save what the iOS Simulator shows
         if: failure() && env.SIMULATOR_UDID != ''

@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+/**
+ * Finds out which videos freeze Safari. Run by .github/workflows/safari-games.yml when its "probe"
+ * input is "videos".
+ *
+ * Safari 27.2 froze on every full load of foony.com/christmas (2026-12-25). Its main thread waited
+ * forever for a lock in its own WebM player (AudioVideoRendererRemote::videoLayerSize). The server's
+ * HTML has a small looping WebM there, which the page swaps for a picture in Safari. This opens small
+ * pages, served from this machine, that each hold one part of that: the video alone, the video swapped
+ * for a picture, other videos of the site, and the live HTML with and without its video. Each page is
+ * watched for WATCH_MS. A page that stops answering is a freeze.
+ *
+ * Env: WEBDRIVER_URL, SIMULATOR_UDID, CAPABILITIES, BASE_URL, OUT_DIR and TARGET as in sweep.mjs.
+ *   ROUNDS  how many times each page is tried (default 3)
+ *   COMMAND_TIMEOUT_MS  how long a page may stay silent before it counts as frozen
+ *
+ * Exits 0 when every page was tried, frozen or not: the table is the answer.
+ */
+import {appendFileSync, mkdirSync, writeFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import path from 'node:path';
+import {endFrozenSafari, saveFrozenReport, sleep, startSession} from './driver.mjs';
+
+const BASE_URL = process.env.BASE_URL ?? 'https://foony.com';
+const OUT_DIR = path.resolve(process.env.OUT_DIR ?? 'safari-results');
+const TARGET = process.env.TARGET ?? 'safari';
+const SHOTS_DIR = path.join(OUT_DIR, 'shots');
+const ROUNDS = Number(process.env.ROUNDS ?? 3);
+const PORT = 8123;
+/** How long each page is watched. The Christmas video is 1.1 s long, so it starts again about 18 times. */
+const WATCH_MS = 20_000;
+const TREE_VIDEO = '/img/events/christmas/tree.webm';
+const TREE_PICTURE = '/img/events/christmas/town/townTree.webp';
+
+/** The live Christmas page's HTML as Safari gets it, without its scripts, so only the browser's own work is left. */
+const liveHtml = (await (await fetch(`${BASE_URL}/christmas`)).text())
+  .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+  .replace(/<link\b[^>]*rel="modulepreload"[^>]*>/gi, '')
+  .replace(/(<link\b[^>]*rel="stylesheet"[^>]*?)\scrossorigin/gi, '$1')
+  .replace(/<head>/i, `<head><base href="${BASE_URL}/">`);
+const LIVE_VIDEO = /<video\b[^>]*>\s*<\/video>/i;
+if (!LIVE_VIDEO.test(liveHtml)) {
+  console.log('[video-probe] the live Christmas page has no video in its HTML now');
+}
+
+/** Name and HTML of each page. */
+const PAGES = {
+  'tree video alone': videoPage(TREE_VIDEO),
+  'tree video alone, no loop': videoPage(TREE_VIDEO, {attributes: 'autoplay muted playsinline'}),
+  'tree video, swapped for a picture at once': videoPage(TREE_VIDEO, {swapAfterMs: 0}),
+  'tree video, swapped for a picture after 1 s': videoPage(TREE_VIDEO, {swapAfterMs: 1_000}),
+  'tree picture alone': `<!doctype html><title>picture</title><img width="450" src="${BASE_URL}${TREE_PICTURE}">`,
+  'live HTML with its video': liveHtml,
+  'live HTML, video taken out': liveHtml.replace(LIVE_VIDEO, `<img class="w-4/5 self-center" src="${TREE_PICTURE}">`),
+  'Valentine carriage (vp9)': videoPage('/img/events/valentines/carriage.webm'),
+  'chess castling from a post (vp9)': videoPage('/img/posts/chess/Chess_Castling.webm'),
+  'Halloween house (vp8)': videoPage('/img/events/halloween/HalloweenHouse.webm'),
+  'jigsaw clip (mp4)': videoPage('https://storage.googleapis.com/foony/jigsawVideos/koi-pond.mp4'),
+};
+
+mkdirSync(SHOTS_DIR, {recursive: true});
+const server = createServer((request, response) => {
+  const html = Object.values(PAGES)[Number(request.url.slice(1))];
+  response.writeHead(html ? 200 : 404, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
+  response.end(html ?? '');
+}).listen(PORT);
+const session = await startSession({target: TARGET, shotsDir: SHOTS_DIR});
+console.log(`[video-probe] ${TARGET}: ${session.browser}`);
+/** Results of each round by page name, e.g. ["ok", "froze after 0 s"]. */
+const results = Object.fromEntries(Object.keys(PAGES).map((name) => [name, []]));
+let reportCount = 0;
+try {
+  for (let round = 1; round <= ROUNDS; round++) {
+    for (const [index, name] of Object.keys(PAGES).entries()) {
+      const result = await watch(index, name, round);
+      results[name].push(result);
+      console.log(`[video-probe] ${TARGET} round ${round}, ${name}: ${result}`);
+    }
+  }
+} finally {
+  await session.stop();
+  server.close();
+}
+const summary = [
+  `## Videos in ${TARGET} (${session.browser})`, '', '| Page | Rounds |', '| --- | --- |',
+  ...Object.entries(results).map(([name, rounds]) => `| ${name} | ${rounds.join(', ')} |`), '',
+].join('\n');
+writeFileSync(path.join(OUT_DIR, 'videos.md'), summary);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+}
+process.exit(0);
+
+/** Opens one page and asks it once a second how its video is doing. Returns "ok (…)" or "FROZE after N s". */
+async function watch(index, name, round) {
+  const startedAt = performance.now();
+  let state = 'no answer yet';
+  let answeredAt = startedAt;
+  try {
+    await session.go(`http://localhost:${PORT}/${index}`);
+    while (performance.now() - startedAt < WATCH_MS) {
+      state = await session.run(`
+        const video = document.querySelector('video');
+        return video ? 'video at ' + video.currentTime.toFixed(1) + ' s, ready ' + video.readyState + (video.paused ? ', paused' : ', playing') : 'no video on the page';
+      `);
+      answeredAt = performance.now();
+      await sleep(1_000);
+    }
+    if (round === 1) {
+      await session.saveShot(name.replace(/[^A-Za-z0-9]+/g, '-'));
+    }
+    return `ok (${state})`;
+  } catch (error) {
+    if (!/stuck/.test(error.message)) {
+      return `script failed: ${error.message.slice(0, 200)}`;
+    }
+    const frozenAfterS = Math.round((answeredAt - startedAt) / 1000);
+    // Three reports are enough to see whether each freeze is the same one.
+    if (reportCount < 3) {
+      reportCount++;
+      saveFrozenReport(SHOTS_DIR, `${reportCount}-${name.replace(/[^A-Za-z0-9]+/g, '-')}`);
+    }
+    await endFrozenSafari();
+    await session.restart();
+    return `FROZE after ${frozenAfterS} s (${state})`;
+  }
+}
+
+/** A page with one video, drawn at the size the Christmas page uses. With `swapAfterMs`, a script replaces it with the picture. */
+function videoPage(source, {attributes = 'autoplay loop muted playsinline', swapAfterMs} = {}) {
+  const url = source.startsWith('http') ? source : BASE_URL + source;
+  const swap = swapAfterMs === undefined ? '' : `<script>
+    setTimeout(() => {
+      const picture = new Image();
+      picture.src = '${BASE_URL}${TREE_PICTURE}';
+      document.querySelector('video').replaceWith(picture);
+    }, ${swapAfterMs});
+  </script>`;
+  return `<!doctype html><title>video</title><video width="450" height="450" ${attributes} src="${url}"></video>${swap}`;
+}

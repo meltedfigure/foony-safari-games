@@ -20,7 +20,7 @@ const MAC_WINDOW = {width: 1440, height: 900};
  * on its first boot: iOS 15.5 answered on the third try, iOS 17.5 on the sixth, and iOS 16.4 not
  * within ten.
  */
-const COMMAND_TIMEOUT_MS = 180_000;
+const COMMAND_TIMEOUT_MS = Number(process.env.COMMAND_TIMEOUT_MS ?? 180_000);
 const SESSION_START_TIMEOUT_MS = 300_000;
 const SESSION_START_ATTEMPTS = 20;
 /** Commands slower than this are logged by name, so a slow or stuck step is easy to find. */
@@ -278,7 +278,7 @@ export async function startSession({target, shotsDir}) {
      * Saves the page's picture as `name`.png and, on a Mac, a picture of the whole screen as
      * `name`-screen.jpg. The screen is what a person sees: Safari 27.2's own screenshots showed the
      * WebGL and 2D canvas games with an empty table (2026-12-25). A refused picture is logged and
-     * does not stop the check: Safari refused every one after 15 minutes that day.
+     * does not stop the check: Safari 27.2 refused every one from some point on, cause not known.
      */
     async saveShot(name) {
       if (process.platform === 'darwin' && !isSimulator) {
@@ -437,6 +437,21 @@ export function saveFrozenReport(outDir, name) {
     report += `\n===== ${line.trim()}\n` + run('sudo', ['sample', line.trim().split(/\s+/)[0], '3', '-mayDie']).slice(0, 60_000);
   }
   writeFileSync(path.join(outDir, `${name}-frozen.txt`), report);
+}
+
+/** Ends a frozen Mac Safari, which never closes by itself, so that a new session can start. */
+export async function endFrozenSafari() {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+  for (const name of ['Safari', 'com.apple.WebKit.WebContent']) {
+    try {
+      execFileSync('killall', ['-9', name]);
+    } catch (error) {
+      console.log(`[safari-games] nothing to end for ${name}`);
+    }
+  }
+  await sleep(3_000);
 }
 
 /** Waits `ms` milliseconds. */

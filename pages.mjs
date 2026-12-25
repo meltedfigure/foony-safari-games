@@ -19,8 +19,7 @@
  */
 import {appendFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
-import {FULLSCREEN_AD_HASH, HOOK_SCRIPT, closePrivacyBox, saveFrozenReport, sleep, startSession} from './driver.mjs';
+import {FULLSCREEN_AD_HASH, HOOK_SCRIPT, closePrivacyBox, endFrozenSafari, saveFrozenReport, sleep, startSession} from './driver.mjs';
 
 const BASE_URL = process.env.BASE_URL ?? 'https://foony.com';
 const OUT_DIR = path.resolve(process.env.OUT_DIR ?? 'safari-results');
@@ -99,28 +98,14 @@ async function record(name, check) {
       results.push({name, target: TARGET, browser: session.browser, ...result, errors: []});
       console.log(`[safari-pages] ${TARGET} ${name}: ${result.problems[0]}`);
       saveFrozenReport(SHOTS_DIR, name.replace(/[^A-Za-z0-9-]+/g, '_'));
-      await restartFrozenBrowser();
+      await endFrozenSafari();
+      await session.restart();
       return;
     }
   }
   const errors = await session.run('return (window.__safariSweepErrors || []).splice(0)').catch(() => []);
   results.push({name, target: TARGET, browser: session.browser, ...result, errors});
   console.log(`[safari-pages] ${TARGET} ${name}: ${result.problems.join('; ') || 'ok'}${errors.length > 0 ? ` (${errors.length} page errors)` : ''}`);
-}
-
-/** Ends a frozen Safari, which never closes by itself, and starts a new one, so the other pages still get checked. */
-async function restartFrozenBrowser() {
-  if (process.platform === 'darwin') {
-    for (const name of ['Safari', 'com.apple.WebKit.WebContent']) {
-      try {
-        execFileSync('killall', ['-9', name]);
-      } catch (error) {
-        console.log(`[safari-pages] nothing to end for ${name}`);
-      }
-    }
-    await sleep(3_000);
-  }
-  await session.restart();
 }
 
 /** Loads one page, scrolls through it, and lists what looks broken. */
