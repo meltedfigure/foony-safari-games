@@ -66,7 +66,7 @@ const RESULTS_FILE = path.join(OUT_DIR, 'results.jsonl');
 const ROOM_DROP_WAIT_MS = 17_000;
 /** Games played with a cue, where the Space key takes a shot. */
 const CUE_GAME_SLUGS = /pool|snooker/;
-/** How long the server gets to answer a shot before it counts as lost. Its answer is the shot sent to everyone in the room ("g/shot"), which takes under a second. */
+/** How long the server gets to answer a shot before it counts as lost. The answer takes under a second. */
 const SHOT_ANSWER_WAIT_MS = 10_000;
 const SHOT_PLAYED = 'shot played';
 const SHOT_NOT_SENT = 'no shot sent';
@@ -93,6 +93,53 @@ const KNOWN_SHARED_ERRORS = [
   [/Canvas desync/, 'follows a Paint Job stroke refused in the countdown, Chromium too'],
 ];
 
+/** What an ad looks like from the page: a frame or one of the ad slots. Taps must never land on one. */
+const AD_SELECTOR = 'iframe, ins, [id*="google_ads"], [class*="adsbygoogle"], [data-ad-slot], [id*="Venatus"], [id*="Platform"]';
+/** How long a video ad at the game's start gets to end by itself. They run 15 to 60 seconds. */
+const VIDEO_AD_WAIT_MS = 100_000;
+/** True while an ad covers the middle of the page. */
+const AD_COVERS_SCRIPT = `
+  const element = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  return Boolean(element && element.closest(arguments[0]));
+`;
+
+/**
+ * Starts counting the colours each big canvas draws, for 3 seconds. A WebGL canvas can only be read
+ * in the frame that drew it, so it looks at many frames and keeps the best count. The timer puts this
+ * frame callback after the game's own.
+ */
+const CANVAS_COLOURS_SCRIPT = `
+  const canvases = [...document.querySelectorAll('canvas')].filter((canvas) => canvas.getBoundingClientRect().width > 100 && canvas.getBoundingClientRect().height > 100);
+  const small = document.createElement('canvas');
+  small.width = small.height = 24;
+  const context = small.getContext('2d', {willReadFrequently: true});
+  const probe = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+  const info = probe && probe.getExtension('WEBGL_debug_renderer_info');
+  window.__safariSweepCanvases = {gpu: probe ? String(probe.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : probe.RENDERER)) : 'no WebGL', colours: canvases.map(() => 0)};
+  const endAt = performance.now() + 3000;
+  const look = () => {
+    canvases.forEach((canvas, index) => {
+      try {
+        context.clearRect(0, 0, 24, 24);
+        context.drawImage(canvas, 0, 0, 24, 24);
+        const data = context.getImageData(0, 0, 24, 24).data;
+        const seen = new Set();
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] > 0) {
+            seen.add((data[i] >> 3) + ',' + (data[i + 1] >> 3) + ',' + (data[i + 2] >> 3));
+          }
+        }
+        window.__safariSweepCanvases.colours[index] = Math.max(window.__safariSweepCanvases.colours[index], seen.size);
+      } catch (error) {}
+    });
+    if (performance.now() < endAt) {
+      setTimeout(() => requestAnimationFrame(look), 50);
+    }
+  };
+  setTimeout(() => requestAnimationFrame(look), 0);
+  return true;
+`;
+
 /** What the page shows: room words, crash screen, canvases and sideways scroll. */
 const SUMMARY_SCRIPT = `
   const text = document.body.innerText;
@@ -118,7 +165,7 @@ const ROOM_SCRIPT = `
     isSpectating: /Spectating \\d+ player/.test(document.body.innerText),
     log: room.log,
     shotsSent: count(/ sent [A-Z]+_SHOOT$/),
-    shotAnswers: count(/ got g?\\/shot$/),
+    shotAnswers: count(/^shot answered$/),
   };
 `;
 
@@ -237,6 +284,7 @@ async function playGame(slug) {
     result.closedAds = await waitClosingAds(slug, 8_000);
     // The privacy box often loads after the first try, so try again before the screenshot and taps.
     result.closedPrivacyBox ||= await closePrivacyBox(session);
+    result.adSeconds = await waitForVideoAd();
     await session.saveShot(`${slug}-start`);
     // A player who is a spectator here lost their seat with no input at all: the room dropped them
     // while their page was still opening it.
@@ -257,6 +305,9 @@ async function playGame(slug) {
     result.roomLog = room.log;
     result.firstPingSeconds = readFirstPingSeconds(room.log);
     Object.assign(result, await session.run(SUMMARY_SCRIPT, STATE_WORDS.source));
+    await session.run(CANVAS_COLOURS_SCRIPT);
+    await sleep(3_500);
+    Object.assign(result, await session.run('return {gpu: window.__safariSweepCanvases.gpu, canvasColours: window.__safariSweepCanvases.colours};'));
     await session.saveShot(slug);
     result.left = await leaveGame(slug);
     // Leaving can show an ad too. Loading the next game under it let the ad's own Back, when the
@@ -297,6 +348,23 @@ async function waitClosingAds(slug, ms) {
     await sleep(500);
   }
   return closed;
+}
+
+/**
+ * Waits for a video ad that covers the game to end by itself, as a player who doesn't press Skip.
+ * Returns the seconds it took, or 0 when there was none. Under the ad no tap reaches the game.
+ */
+async function waitForVideoAd() {
+  const startedAt = performance.now();
+  if (!(await session.run(AD_COVERS_SCRIPT, AD_SELECTOR))) {
+    return 0;
+  }
+  while (performance.now() - startedAt < VIDEO_AD_WAIT_MS && (await session.run(AD_COVERS_SCRIPT, AD_SELECTOR))) {
+    await sleep(1_000);
+  }
+  // The game starts once the ad is gone, some after a countdown.
+  await sleep(6_000);
+  return Math.round((performance.now() - startedAt) / 1000);
 }
 
 async function finish(result, startedAt) {
@@ -460,7 +528,7 @@ async function tapAround() {
     `, point.x, point.y);
     const isSafe = await session.run(`
       const element = document.elementFromPoint(arguments[0], arguments[1]);
-      if (!element || element.closest('iframe, ins, [id*="google_ads"], [class*="adsbygoogle"], [data-ad-slot], [id*="Venatus"], [id*="Platform"]')) {
+      if (!element || element.closest(arguments[2])) {
         return false;
       }
       const link = element.closest('a[href]');
@@ -470,7 +538,7 @@ async function tapAround() {
       const control = element.closest('a, button, [role=button], input, textarea');
       return !control || !/leave|back|resign|quit|exit|forfeit|home|chat|menu|report|share|invite|log in|sign up/i.test(
         (control.innerText || '') + ' ' + (control.getAttribute('aria-label') || '') + ' ' + (control.getAttribute('title') || '') + ' ' + (control.getAttribute('href') || ''));
-    `, point.x, point.y);
+    `, point.x, point.y, AD_SELECTOR);
     if (!isSafe) {
       continue;
     }
@@ -586,6 +654,9 @@ function describeProblems(result) {
   if (result.shot === SHOT_NOT_ANSWERED) {
     problems.push(result.shot);
   }
+  if (/^0 on /.test(result.taps ?? '')) {
+    problems.push('not checked: something covered the game, so no tap reached it');
+  }
   const failedTurn = (result.foonoTurns ?? []).find((turn) => /did nothing|never my turn/.test(turn));
   if (failedTurn) {
     problems.push(`Foon-o: ${failedTurn}`);
@@ -606,11 +677,11 @@ function describeProblems(result) {
 
 /** Builds the markdown summary: one row per game, then every page error with known ones marked. */
 function buildSummary(gameResults) {
-  const lines = [`## ${TARGET} (${session.browser})`, '', '| Game | Result | Room | First ping | Taps | Shot | History calls | Errors |', '| --- | --- | --- | --- | --- | --- | --- | --- |'];
+  const lines = [`## ${TARGET} (${session.browser})`, '', '| Game | Result | Room | First ping | Taps | Shot | Canvas colours | History calls | Errors |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'];
   for (const result of gameResults) {
     const problems = describeProblems(result);
     const outcome = problems.length > 0 ? `❌ ${problems.join('; ')}` : result.supporterOnly ? 'Supporter only (guest can\'t start)' : '✅ ok';
-    lines.push(`| ${result.slug} | ${outcome} | ${result.roomSeconds == null ? '-' : result.roomSeconds + ' s'} | ${result.firstPingSeconds == null ? '-' : result.firstPingSeconds + ' s'} | ${result.taps ?? '-'}${result.closedAds ? ` (after ${result.closedAds} full-screen ad${result.closedAds > 1 ? 's' : ''})` : ''} | ${result.shot ?? '-'} | ${result.historyCalls ?? '-'} | ${(result.errors ?? []).length} |`);
+    lines.push(`| ${result.slug} | ${outcome} | ${result.roomSeconds == null ? '-' : result.roomSeconds + ' s'} | ${result.firstPingSeconds == null ? '-' : result.firstPingSeconds + ' s'} | ${result.taps ?? '-'}${result.closedAds ? ` (after ${result.closedAds} full-screen ad${result.closedAds > 1 ? 's' : ''})` : ''} | ${result.shot ?? '-'} | ${result.canvasColours?.join(', ') || '-'} | ${result.historyCalls ?? '-'} | ${(result.errors ?? []).length} |`);
   }
   for (const result of gameResults.filter((game) => game.foonoTurns)) {
     lines.push('', `### Foon-o turns`, ...result.foonoTurns.map((turn, index) => `${index + 1}. ${turn}`));

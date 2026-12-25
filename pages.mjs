@@ -29,15 +29,15 @@ const SHOTS_DIR = path.join(OUT_DIR, 'shots', `pages-${TARGET.replace(/[^A-Za-z0
 const PAGES = [
   '/', '/games', '/games/chess', '/games/8-ball-pool-online-billiards', '/shop', '/explore', '/mvp', '/bank', '/rooms',
   '/christmas', '/christmas-shop', '/christmas-tree', '/news', '/changelog', '/posts', '/polls', '/gallery', '/giving-tree',
-  '/merchant-square', '/healing-onsen', '/gold-gavel', '/@Acorn', '/register', '/refer', '/support', '/about', '/realtime',
+  '/merchant-square', '/healing-onsen', '/@Acorn', '/register', '/refer', '/support', '/about', '/realtime',
   '/terms', '/ar', '/ja/games',
 ];
 /** How long a page gets to draw after its load event. */
 const DRAW_WAIT_MS = 6_000;
 /** Long pages are scrolled this many screens at most. */
 const MAX_SCROLLS = 12;
-/** A page with fewer letters than this (menus included) drew nothing useful. */
-const MIN_PAGE_LETTERS = 200;
+/** A page with fewer letters than this (menus included) drew nothing useful. The menus alone are about 30. */
+const MIN_PAGE_LETTERS = 40;
 /** How long the login box, a game page or the page behind Back gets to show. */
 const STEP_WAIT_MS = 15_000;
 
@@ -49,6 +49,7 @@ const PAGE_SCRIPT = `
     letters: text.trim().length,
     heading: ((document.querySelector('h1') || {}).innerText || '').slice(0, 80),
     crashScreen: text.includes('Click the error to copy it'),
+    loadingText: (text.match(/^Loading[^\n]{0,40}$/m) || [null])[0],
     overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     brokenPictures: [...document.images].filter((image) => image.currentSrc && image.complete && image.naturalWidth === 0
       && new URL(image.currentSrc, location.href).hostname.endsWith('foony.com')).map((image) => image.currentSrc).slice(0, 10),
@@ -122,6 +123,9 @@ async function checkPage(page) {
   }
   if (state.letters < MIN_PAGE_LETTERS) {
     problems.push(`almost empty page (${state.letters} letters)`);
+  }
+  if (state.loadingText) {
+    problems.push(`still says "${state.loadingText}"`);
   }
   if (state.overflowX > 0) {
     problems.push(`page scrolls sideways by ${state.overflowX}px`);

@@ -172,6 +172,14 @@ jobs:
           cat "$log"
           exit 1
 
+      - name: Keep the Mac's screen on
+        run: |
+          # Safari refused every screenshot after 15 minutes, once the screen was off.
+          nohup caffeinate -dimsu > /dev/null 2>&1 &
+          sudo pmset -a displaysleep 0 sleep 0 || true
+          sudo defaults write /Library/Preferences/com.apple.screensaver loginWindowIdleTime 0 || true
+          defaults -currentHost write com.apple.screensaver idleTime 0
+
       - name: Run the check
         env:
           WEBDRIVER_URL: http://localhost:4444

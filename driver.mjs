@@ -4,6 +4,7 @@
  *
  * Env: WEBDRIVER_URL, SIMULATOR_UDID and CAPABILITIES, described at the top of sweep.mjs.
  */
+import {execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 
@@ -73,15 +74,45 @@ export const HOOK_SCRIPT = `
         }
       }
     };
+    // The server plays a shot by sending it to everyone in the room, as a binary message of about 60
+    // bytes. The small ones (under 30) are cursors and pings. A refusal comes back as "43<id>[...]",
+    // with the id the shot went out with ("42<id>["POOL_SHOOT",...").
+    let shotId = null;
+    let shotAt = 0;
+    const noteShot = (data) => {
+      const sent = /^42(\\d+)\\["[A-Z]+_SHOOT"/.exec(data);
+      if (sent) {
+        shotId = sent[1];
+        shotAt = performance.now();
+        return;
+      }
+      if (shotId === null) {
+        return;
+      }
+      if (typeof data === 'string') {
+        if (data.startsWith('43' + shotId + '[') && data.includes('"message"')) {
+          addRoomLine('the server refused the shot: ' + data.slice(0, 200));
+          shotId = null;
+        }
+      } else if ((data.byteLength || data.size) >= 40 && performance.now() - shotAt < 5000) {
+        addRoomLine('the server played the shot');
+        window.__safariSweepRoom.counts['shot answered'] = (window.__safariSweepRoom.counts['shot answered'] || 0) + 1;
+        shotId = null;
+      }
+    };
     const hookedSockets = new WeakSet();
     const originalSocketSend = WebSocket.prototype.send;
     WebSocket.prototype.send = function (data) {
       // Sockets made before this hook are caught here too, on their next send.
       if (!hookedSockets.has(this)) {
         hookedSockets.add(this);
-        this.addEventListener('message', (event) => noteRoomWords('socket got', event.data));
+        this.addEventListener('message', (event) => {
+          noteRoomWords('socket got', event.data);
+          noteShot(event.data);
+        });
       }
       noteRoomWords('socket sent', data);
+      noteShot(data);
       return originalSocketSend.apply(this, arguments);
     };
     const originalFetch = window.fetch;
@@ -243,9 +274,29 @@ export async function startSession({target, shotsDir}) {
       }
     },
     run: (script, ...args) => callSession('POST', '/execute/sync', {script, args}),
+    /**
+     * Saves the page's picture as `name`.png and, on a Mac, a picture of the whole screen as
+     * `name`-screen.jpg. The screen is what a person sees: Safari 27.2's own screenshots showed the
+     * WebGL and 2D canvas games with an empty table (2026-12-25). A refused picture is logged and
+     * does not stop the check: Safari refused every one after 15 minutes that day.
+     */
     async saveShot(name) {
-      const base64 = await callSession('GET', '/screenshot');
-      writeFileSync(path.join(shotsDir, `${name}.png`), Buffer.from(base64, 'base64'));
+      if (process.platform === 'darwin' && !isSimulator) {
+        try {
+          execFileSync('screencapture', ['-x', '-t', 'jpg', path.join(shotsDir, `${name}-screen.jpg`)], {timeout: 20_000});
+        } catch (error) {
+          console.warn(`[safari-games] ${target}: no picture of the screen for ${name}: ${error.message}`);
+        }
+      }
+      try {
+        const base64 = await callSession('GET', '/screenshot');
+        writeFileSync(path.join(shotsDir, `${name}.png`), Buffer.from(base64, 'base64'));
+      } catch (error) {
+        if (!/HTTP 500: unknown error/.test(error.message)) {
+          throw error;
+        }
+        console.warn(`[safari-games] ${target}: no picture of the page for ${name}: ${error.message}`);
+      }
     },
     async click(element) {
       if (isSimulator) {

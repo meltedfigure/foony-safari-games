@@ -38,6 +38,10 @@ a slow phone loses its seat.
      `probe-images/palette/` (1 to 200 colours, lossless and lossy WebP).
 3. All games take 30 to 60 minutes per target.
 
+Next to each page picture is a picture of the whole Mac screen (`-screen.jpg`), because Safari's own
+pictures can miss a game drawn by the graphics chip. **Canvas colours** counts the colours the game
+drew: 0 or 1 means an empty table.
+
 When it ends, the run page shows a table for each target. The screenshots and `results.jsonl` are
 under **Artifacts** at the bottom of the run page.
 
