@@ -97,7 +97,7 @@ async function record(name, check) {
       result.problems[0] = `the browser froze: ${String(error.message).split('\n')[0].slice(0, 200)}`;
       results.push({name, target: TARGET, browser: session.browser, ...result, errors: []});
       console.log(`[safari-pages] ${TARGET} ${name}: ${result.problems[0]}`);
-      saveFrozenReport(SHOTS_DIR, name.replace(/[^A-Za-z0-9-]+/g, '_'));
+      await saveFrozenReport(SHOTS_DIR, name.replace(/[^A-Za-z0-9-]+/g, '_'));
       await endFrozenSafari();
       await session.restart();
       return;

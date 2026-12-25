@@ -237,7 +237,7 @@ try {
     appendFileSync(RESULTS_FILE, JSON.stringify(result) + '\n');
     console.log(`[safari-games] ${TARGET} ${slug}: ${describeProblems(result).join('; ') || 'ok'}`);
     if (result.sessionLost) {
-      saveFrozenReport(SHOTS_DIR, slug);
+      await saveFrozenReport(SHOTS_DIR, slug);
       await endFrozenSafari();
       try {
         await session.restart();

@@ -4,9 +4,10 @@
  *
  * Env: WEBDRIVER_URL, SIMULATOR_UDID and CAPABILITIES, described at the top of sweep.mjs.
  */
-import {execFileSync} from 'node:child_process';
+import {execFile, execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 import path from 'node:path';
+import {promisify} from 'node:util';
 
 const WEBDRIVER_URL = process.env.WEBDRIVER_URL ?? 'http://localhost:4444';
 const SIMULATOR_UDID = process.env.SIMULATOR_UDID ?? '';
@@ -25,6 +26,9 @@ const SESSION_START_TIMEOUT_MS = 300_000;
 const SESSION_START_ATTEMPTS = 20;
 /** Commands slower than this are logged by name, so a slow or stuck step is easy to find. */
 const SLOW_COMMAND_MS = 15_000;
+/** A command on a Mac that is still running after this gets a report of what Safari is doing, at most SLOW_REPORT_LIMIT per run. */
+const SLOW_REPORT_AFTER_MS = 6_000;
+const SLOW_REPORT_LIMIT = 6;
 /** W3C WebDriver time limits, in ms: a page load that takes longer returns early, and the page keeps loading. */
 const DRIVER_TIMEOUTS = {pageLoad: 60_000, script: 30_000, implicit: 0};
 /**
@@ -222,6 +226,7 @@ const SYNTHETIC_TAP_SCRIPT = `
  * calls the checks use. `target` names the browser in the log, and `shotsDir` gets the screenshots.
  */
 export async function startSession({target, shotsDir}) {
+  slowReportDir = shotsDir;
   const isSimulator = SIMULATOR_UDID !== '' && !process.env.CAPABILITIES;
   const capabilities = process.env.CAPABILITIES
     ? JSON.parse(process.env.CAPABILITIES)
@@ -430,6 +435,8 @@ function withoutAds(address) {
 async function callDriver(method, route, body) {
   const timeoutMs = route === '/session' ? SESSION_START_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
   const startedAt = performance.now();
+  // Starting Safari is always slow, so that says nothing.
+  const slowTimer = route === '/session' ? undefined : setTimeout(saveSlowReport, SLOW_REPORT_AFTER_MS, commandName(route));
   let response;
   try {
     response = await fetch(WEBDRIVER_URL + route, {
@@ -440,6 +447,8 @@ async function callDriver(method, route, body) {
     });
   } catch (error) {
     throw new Error(error.name === 'TimeoutError' ? `${method} ${commandName(route)} got no answer within ${timeoutMs / 1000} s (stuck)` : `${method} ${commandName(route)} failed: ${error.message}`);
+  } finally {
+    clearTimeout(slowTimer);
   }
   const elapsedMs = performance.now() - startedAt;
   if (elapsedMs > SLOW_COMMAND_MS) {
@@ -453,34 +462,47 @@ async function callDriver(method, route, body) {
   return value;
 }
 
+/** Where startSession's caller keeps its screenshots, and how many slow commands got a report so far. */
+let slowReportDir;
+let slowReportCount = 0;
+
+/** Saves what Safari is doing while `command` has no answer yet. Runs beside the command, and never rejects. */
+function saveSlowReport(command) {
+  if (!slowReportDir || slowReportCount >= SLOW_REPORT_LIMIT) {
+    return;
+  }
+  slowReportCount++;
+  const name = `slow-${slowReportCount}`;
+  console.log(`[safari-games] ${command} has no answer after ${SLOW_REPORT_AFTER_MS / 1000} s, saving what Safari is doing to ${name}-frozen.txt`);
+  saveFrozenReport(slowReportDir, name).catch((error) => console.warn(`[safari-games] no report for ${name}: ${error.message}`));
+}
+
 /** The command part of a WebDriver route, without the session and element ids (e.g. "/element/click"). */
 function commandName(route) {
   return route.replace(/^\/session\/[^/]+/, '').replace(/\/element\/[^/]+/, '/element') || '/session';
 }
 
 /**
- * Saves what the Mac is busy with to `outDir`/`name`-frozen.txt, for a page that froze: the busiest
- * processes, then three seconds of what Safari's page processes were running (`sample`). A page stuck
- * in its own code shows JavaScript frames, one that waits on graphics shows GPU calls, and an idle one
- * shows only waiting.
+ * Saves what the Mac is busy with to `outDir`/`name`-frozen.txt, for a page that froze or answers
+ * slowly: the busiest processes, then three seconds of what Safari's page processes were running
+ * (`sample`, all at the same moment). A page stuck in its own code shows JavaScript frames, one that
+ * waits on graphics shows GPU calls, and an idle one shows only waiting. Never rejects.
  */
-export function saveFrozenReport(outDir, name) {
+export async function saveFrozenReport(outDir, name) {
   if (process.platform !== 'darwin') {
     return;
   }
-  const run = (command, args) => {
+  const run = async (command, args) => {
     try {
-      return execFileSync(command, args, {encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024});
+      return (await promisify(execFile)(command, args, {encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024})).stdout;
     } catch (error) {
       return `${command} failed: ${error.message}\n`;
     }
   };
-  const processes = run('ps', ['-Aro', 'pid,%cpu,rss,etime,comm']).split('\n');
-  let report = processes.slice(0, 16).join('\n') + '\n';
-  const pages = processes.filter((line) => /com\.apple\.WebKit\.(WebContent|GPU)|MacOS\/Safari$/.test(line)).slice(0, 5);
-  for (const line of pages) {
-    report += `\n===== ${line.trim()}\n` + run('sudo', ['sample', line.trim().split(/\s+/)[0], '3', '-mayDie']).slice(0, 60_000);
-  }
+  const processes = (await run('ps', ['-Aro', 'pid,%cpu,rss,etime,comm'])).split('\n');
+  const pages = processes.filter((line) => /com\.apple\.WebKit\.(WebContent|GPU)|MacOS\/Safari$/.test(line)).slice(0, 6);
+  const samples = await Promise.all(pages.map((line) => run('sudo', ['sample', line.trim().split(/\s+/)[0], '3', '-mayDie'])));
+  const report = [processes.slice(0, 16).join('\n'), ...pages.map((line, index) => `===== ${line.trim()}\n${samples[index].slice(0, 60_000)}`)].join('\n\n');
   writeFileSync(path.join(outDir, `${name}-frozen.txt`), report);
 }
 

@@ -162,7 +162,7 @@ async function watch(index, name, round) {
     // Three reports are enough to see whether each freeze is the same one.
     if (reportCount < 3) {
       reportCount++;
-      saveFrozenReport(SHOTS_DIR, `${reportCount}-${name.replace(/[^A-Za-z0-9]+/g, '-')}`);
+      await saveFrozenReport(SHOTS_DIR, `${reportCount}-${name.replace(/[^A-Za-z0-9]+/g, '-')}`);
     }
     await endFrozenSafari();
     await session.restart();
