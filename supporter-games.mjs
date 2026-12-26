@@ -2,7 +2,8 @@
 /**
  * Plays the games only Supporters can start (Carom Billiards and Foony Brawl) in a real browser on
  * GitHub's Mac machines. Run by .github/workflows/safari-games.yml when its "probe" input is
- * "supporter". sweep.mjs plays the games a guest can start.
+ * "supporter". sweep.mjs plays the games a guest can start. It also opens two map editors, whose
+ * hover hints must name the Mac's Cmd key, and takes back an edit with Cmd+Z.
  *
  * It uses the site's component viewer, which runs the real game code with a made-up room. So no real
  * room opens, no player is in it, and nothing reaches the server. A viewer address answers 404 when
@@ -52,6 +53,8 @@ try {
   await record('Carom Billiards', playCarom);
   await record('Foony Brawl, playing', playBrawl);
   await record('Foony Brawl, four bots', watchBrawl);
+  await record('Dino-Might map editor', checkMapEditor);
+  await record('Hamster Ball Race track editor', checkTrackEditor);
 } finally {
   await session.stop();
 }
@@ -127,6 +130,51 @@ async function watchBrawl() {
   await session.saveShot('brawl-5-bots');
   const after = await readDamage();
   return {problems: before.join() !== after.join() ? [] : ['the fight stands still'], details: `damage ${before.join(' / ')} then ${after.join(' / ')}, ${Math.round(frames / 20)} frames a second`};
+}
+
+/** Paints a tile, takes it back with Cmd+Z, and reads the shortcut hints. Undo is off while there is nothing to take back. */
+async function checkMapEditor() {
+  const {canvas} = await openGame('games-dinomight-Dinomight.stories.tsx?story=WorkshopMapEditor');
+  const canUndo = () => session.run(`return !document.querySelector('button[title*="+Z)"]').disabled;`);
+  const before = await canUndo();
+  const point = {x: Math.round(canvas.x + canvas.width * 0.43), y: Math.round(canvas.y + 20)};
+  await session.perform([{type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: [
+    {type: 'pointerMove', origin: 'viewport', duration: 0, ...point}, {type: 'pointerDown', button: 0}, {type: 'pause', duration: 80}, {type: 'pointerUp', button: 0},
+  ]}]);
+  await sleep(500);
+  const painted = await canUndo();
+  await session.saveShot('map-editor-painted');
+  // \uE03D is the Cmd key in WebDriver.
+  await session.perform([{type: 'key', id: 'keys', actions: [{type: 'keyDown', value: '\uE03D'}, {type: 'keyDown', value: 'z'}, {type: 'keyUp', value: 'z'}, {type: 'keyUp', value: '\uE03D'}]}]);
+  await sleep(500);
+  const takenBack = !(await canUndo());
+  await session.saveShot('map-editor-undone');
+  const hints = await readHints();
+  const problems = findHintProblems(hints);
+  if (before || !painted) {
+    problems.push(`painting a tile did nothing (undo ${before} then ${painted})`);
+  } else if (!takenBack) {
+    problems.push('Cmd+Z did not take the tile back');
+  }
+  return {problems, details: `${hints.join(', ')}, Cmd+Z ${takenBack ? 'took the tile back' : 'did nothing'}`};
+}
+
+/** Reads the track editor's shortcut hints. */
+async function checkTrackEditor() {
+  await openGame('games-ballrace-BallRace.stories.tsx?story=TrackEditor');
+  await session.saveShot('track-editor');
+  const hints = await readHints();
+  return {problems: findHintProblems(hints), details: hints.join(', ')};
+}
+
+/** The hover hints on screen that name Ctrl or Cmd, e.g. "Undo (Cmd+Z)". */
+function readHints() {
+  return session.run(`return [...document.querySelectorAll('[title]')].map((element) => element.title).filter((title) => /(Ctrl|Cmd)\\+/.test(title));`);
+}
+
+/** A Mac has no Ctrl shortcuts, so every hint must name Cmd. */
+function findHintProblems(hints) {
+  return hints.length > 0 && hints.every((hint) => hint.includes('Cmd+')) ? [] : [`the hints say ${hints.join(', ') || 'nothing'}`];
 }
 
 /** The damage percentages on screen, one per fighter. */

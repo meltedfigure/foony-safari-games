@@ -36,7 +36,8 @@ a slow phone loses its seat.
      and back. It never logs in. `images` only checks which pictures Safari can load: every
      picture in `probe-images/urls.txt` from foony.com, and the made-up pictures in
      `probe-images/palette/` (1 to 200 colours, lossless and lossy WebP). `supporter` plays Carom and Foony
-     Brawl, which only Supporters can start, on the site's component viewer. It opens no room. Mac browsers only.
+     Brawl, which only Supporters can start, on the site's component viewer, and checks the shortcut hints and
+     Cmd+Z in two map editors. It opens no room. Mac browsers only.
 3. All games take 30 to 60 minutes per target.
 
 Next to each page picture is a picture of the whole Mac screen (`-screen.jpg`), because Safari's own
