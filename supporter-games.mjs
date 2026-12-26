@@ -134,10 +134,13 @@ async function watchBrawl() {
 
 /** Paints a tile, takes it back with Cmd+Z, and reads the shortcut hints. Undo is off while there is nothing to take back. */
 async function checkMapEditor() {
-  const {canvas} = await openGame('games-dinomight-Dinomight.stories.tsx?story=WorkshopMapEditor');
+  await openGame('games-dinomight-Dinomight.stories.tsx?story=WorkshopMapEditor');
+  // The tool buttons have small canvases of their own, so the map is the widest one.
+  const map = await session.run(`return [...document.querySelectorAll('canvas')].map((canvas) => canvas.getBoundingClientRect()).map(({x, y, width, height}) => ({x, y, width, height})).sort((a, b) => b.width - a.width)[0];`);
   const canUndo = () => session.run(`return !document.querySelector('button[title*="+Z)"]').disabled;`);
   const before = await canUndo();
-  const point = {x: Math.round(canvas.x + canvas.width * 0.43), y: Math.round(canvas.y + 20)};
+  // The seventh tile of the top row: plain floor in the new map, which is 15 by 13 tiles.
+  const point = {x: Math.round(map.x + map.width * 6.5 / 15), y: Math.round(map.y + map.height * 0.5 / 13)};
   await session.perform([{type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: [
     {type: 'pointerMove', origin: 'viewport', duration: 0, ...point}, {type: 'pointerDown', button: 0}, {type: 'pause', duration: 80}, {type: 'pointerUp', button: 0},
   ]}]);
@@ -147,7 +150,7 @@ async function checkMapEditor() {
   // \uE03D is the Cmd key in WebDriver.
   await session.perform([{type: 'key', id: 'keys', actions: [{type: 'keyDown', value: '\uE03D'}, {type: 'keyDown', value: 'z'}, {type: 'keyUp', value: 'z'}, {type: 'keyUp', value: '\uE03D'}]}]);
   await sleep(500);
-  const takenBack = !(await canUndo());
+  const takenBack = painted && !(await canUndo());
   await session.saveShot('map-editor-undone');
   const hints = await readHints();
   const problems = findHintProblems(hints);
