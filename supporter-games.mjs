@@ -96,10 +96,11 @@ async function playCarom() {
     ],
   }]);
   await sleep(700);
+  // Read now: the viewer has no server, so after a while it puts the balls back and the counter goes away.
+  const {text} = await session.run(PAGE_SCRIPT);
   await session.saveShot('carom-2-rolling');
   await sleep(ROLL_MS);
   await session.saveShot('carom-3-after');
-  const {text} = await session.run(PAGE_SCRIPT);
   return {problems: /cushions/i.test(text) ? [] : ['the shot did not roll'], details: `${hasWebgl ? '3D' : 'flat'} table`};
 }
 
